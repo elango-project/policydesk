@@ -1,39 +1,41 @@
-# Market requirements: PolicyDesk
+# Market Requirements Document: PolicyDesk
 
-All company facts and numbers here are example assumptions. Replace them with your interview findings.
+> Status: Draft baseline. **0 staff interviews have been recorded yet (`Measured`).** All numeric targets and thresholds below are marked **`[Assumed]`** until replaced with real interview and pilot measurements.
 
-## Problem
-Staff search long policy files or message HR and IT to find simple rules. Answers are slow and differ from person to person.
+## 1. Problem & Current Workarounds
+Employees waste time digging through scattered policy documents or pinging HR, IT, and Finance for routine rules (such as travel limits, vendor payments, or leave policies). Replies arrive slowly and can vary depending on who answers. Support agents repeatedly answer the same policy questions instead of handling real exceptions, and administrators lack a clear trail of who asked what, who accessed restricted policies, and what changed.
 
-## Users
-| User | Need | Pain today |
+## 2. Target Users
+| User | Primary Goal | Current Pain / Workaround |
 | --- | --- | --- |
-| Employee | A correct answer with proof | Searches many files |
-| Support agent | Fewer repeat questions, well-routed tickets | Answers the same thing daily |
-| Administrator | Control, cost and audit | Cannot see who asked or changed what |
+| **Employee** (Primary) | Get a fast, trustworthy answer with an exact document & section citation, or raise a ticket when no rule covers their case | Searches multiple folders/files manually or messages colleagues `[Assumed]` |
+| **Support Agent** | Spend less time on repeat policy questions and receive well-routed tickets | Answers the same basic questions daily and manually re-routes unclear tickets `[Assumed]` |
+| **Administrator** | Enforce department access rules, control AI spending, and keep a verifiable audit trail | No unified visibility into questions, access boundaries, cost, or policy changes `[Assumed]` |
 
-## Alternatives, including doing nothing
-| Option | Good | Weak |
+## 3. Product Intent
+Give staff one place to ask policy questions and receive short, cited answers strictly from documents they are authorized to read—and let them draft and confirm a helpdesk ticket when no policy answers their question.
+
+## 4. Alternatives (Including Doing Nothing)
+| Option | Strengths | Weaknesses |
 | --- | --- | --- |
-| Do nothing | No cost | Time lost continues |
-| Better folder search or FAQ page | Cheap, predictable | User still reads whole files |
-| Buy a ready product | Fast to start | Price, data location, lock-in |
-| Build PolicyDesk | Fits access rules, learn the system | Engineering and running cost |
+| **Do nothing** | Zero build or running cost (`$0` `[Assumed]`) | Slow answers, inconsistent guidance, and repeat support load continue |
+| **Static FAQ / better folder search** | Low cost (`[Assumed]`), predictable behavior | Users still read whole documents and access boundaries are hard to enforce per snippet |
+| **Buy an off-the-shelf SaaS assistant** | Fast initial rollout | Recurring seat cost (`[Assumed]`), external data hosting, vendor lock-in |
+| **Build PolicyDesk** | Enforces tenant & department permissions before retrieval, keeps audit/cost controls | Requires engineering setup, evaluation maintenance, and model operating cost (`[Assumed]`) |
 
-## Intent
-Staff get a cited answer from documents they are allowed to read, and raise a ticket when there is no answer.
+## 5. Success Measures (Pilot Targets)
+- **Measured baseline:** `0` staff interviews completed so far (`[Measured]`); baseline repeat-ticket rate and search time are not yet recorded (`[Measured: unknown]`).
+- **Pilot citation accuracy:** At least **60%** of pilot questions answered with a valid, correct citation (`[Assumed]`).
+- **Helpdesk deflection:** At least **30%** fewer repeat policy questions to the helpdesk after **1 month** of pilot use (`[Assumed]`).
+- **Zero access leaks:** **0** answers or search snippets exposing a document the user is not allowed to read (`[Assumed]` non-negotiable target).
 
-## Success measures (targets to test in a pilot)
-- 60% of pilot questions answered with a correct citation.
-- 30% fewer repeat questions to the helpdesk after one month.
-- Zero answers that reveal a document the user may not read.
+## 6. Stop Conditions (When We Pause or Kill the Project)
+- **Poor answer quality:** Fewer than **40%** correct cited answers after **2** rounds of retrieval/prompt fixes (`[Assumed]`).
+- **Unresolved access leak:** **1** or more cross-department or cross-tenant access leaks that cannot be reproduced, fixed, and covered by an automated test (`[Assumed]`).
+- **Negative unit economics:** Monthly model + hosting cost exceeds the estimated value of staff and support time saved (`[Assumed]`).
 
-## Stop conditions
-- Fewer than 40% correct cited answers after two rounds of fixes.
-- Any access leak that cannot be fixed and tested.
-- Monthly running cost above the value of the time saved.
-
-## Interview questions to ask five staff members
-1. Tell me about the last time you looked for a company rule. What did you do?
-2. How long did it take, and how did you know the answer was right?
-3. What would make you not trust an automatic answer?
+## 7. Next Step: Staff Interviews (Target: 5 Staff Members `[Assumed]`)
+Replace the `[Assumed]` items above with `[Measured]` notes after interviewing **5** staff members (`[Assumed]` sample size):
+1. Tell me about the last time you looked for a company rule. What did you do first, and how many places did you check?
+2. How long did it take, and how did you verify the answer was current and correct?
+3. What would make you trust—or refuse to use—an automated policy answer?
