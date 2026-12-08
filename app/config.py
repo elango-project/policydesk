@@ -37,7 +37,7 @@ class Settings:
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Read settings, and refuse to start with unsafe production values."""
+    """Read settings from environment variables and fail early on unsafe config."""
     source = os.environ if env is None else env
     defaults = Settings()
 
@@ -52,7 +52,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if app_env == "prod" and (len(secret) < 32 or secret == DEV_ONLY_SECRET):
         raise RuntimeError("SECRET_KEY must be a random value of 32+ characters")
     if not secret:
-        # A fresh random key in development: sessions end when the app restarts.
+        # Generate a fresh secret in development so sessions expire on restart.
         secret = secrets.token_urlsafe(48)
 
     settings = Settings(
@@ -77,6 +77,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             "LOGIN_LIMIT_PER_MINUTE", defaults.login_limit_per_minute
         ),
         session_minutes=number("SESSION_MINUTES", defaults.session_minutes),
+        max_question_chars=number("MAX_QUESTION_CHARS", defaults.max_question_chars),
+        max_body_bytes=number("MAX_BODY_BYTES", defaults.max_body_bytes),
         cache_ttl_seconds=number("CACHE_TTL_SECONDS", defaults.cache_ttl_seconds),
         metrics_token=text("METRICS_TOKEN", ""),
         offline_delay_ms=number("OFFLINE_DELAY_MS", 0),

@@ -1,8 +1,4 @@
-"""Ports: the small interfaces the business code depends on.
-
-SOLID: Dependency Inversion (services depend on these, not on Gemini or Groq)
-and Interface Segregation (each interface is tiny).
-"""
+"""Ports: small interfaces that business logic depends on (Dependency Inversion)."""
 
 from typing import Protocol
 
@@ -12,7 +8,9 @@ from app.domain import Completion
 class ChatModel(Protocol):
     name: str
 
-    def complete(self, system: str, user: str) -> Completion: ...
+    def complete(self, system: str, user: str) -> Completion:
+        """Return a model completion for the given system and user messages."""
+        ...
 
 
 class Embedder(Protocol):
@@ -20,5 +18,5 @@ class Embedder(Protocol):
     min_similarity: float
 
     def embed(self, texts: list[str], kind: str) -> list[list[float]]:
-        """kind is 'query' or 'document'."""
+        """Return unit-normalized vectors; kind is 'query' or 'document'."""
         ...
