@@ -1,8 +1,4 @@
-"""SQLite connections and migrations.
-
-One short transaction per piece of work. Never hold a transaction open while
-waiting for a model: other requests would queue behind it.
-"""
+"""SQLite connections, short transactions, and repeatable migrations."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -26,10 +22,10 @@ class Database:
 
     @contextmanager
     def session(self, write: bool = False) -> Iterator[sqlite3.Connection]:
-        """Commit if the block succeeds, roll back if it raises."""
+        """Run one short transaction: commit on success, roll back on error."""
         conn = self._connect()
         try:
-            # IMMEDIATE takes the write lock now, so two writers cannot deadlock.
+            # IMMEDIATE acquires the write lock upfront so concurrent writers do not deadlock.
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield conn
             conn.execute("COMMIT")
@@ -41,19 +37,20 @@ class Database:
             conn.close()
 
     def migrate(self) -> list[str]:
-        """Apply new .sql files in name order. Safe to run many times."""
+        """Apply new .sql migrations in sorted order; safe to run repeatedly."""
         conn = self._connect()
         applied: list[str] = []
         try:
-            conn.execute("PRAGMA journal_mode = WAL")  # readers do not block the writer
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("CREATE TABLE IF NOT EXISTS schema_version (name TEXT PRIMARY KEY)")
             done = {row["name"] for row in conn.execute("SELECT name FROM schema_version")}
             for script in sorted(MIGRATIONS.glob("*.sql")):
                 if script.name in done:
                     continue
+                sql = script.read_text(encoding="utf-8")
+                name_sql = script.name.replace("'", "''")
                 conn.executescript(
-                    f"BEGIN;\n{script.read_text(encoding='utf-8')}\n"
-                    f"INSERT INTO schema_version VALUES ('{script.name}');\nCOMMIT;"
+                    f"BEGIN;\n{sql}\nINSERT INTO schema_version VALUES ('{name_sql}');\nCOMMIT;"
                 )
                 applied.append(script.name)
             return applied
