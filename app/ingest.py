@@ -1,4 +1,4 @@
-"""Load documents: parse, chunk, embed, store. Running it twice changes nothing."""
+"""Idempotent document ingestion: parse, chunk, embed outside DB lock, and store."""
 
 import hashlib
 import json
@@ -14,11 +14,11 @@ SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,60}$")
 
 
 def parse_front_matter(raw: str) -> tuple[dict[str, str], str]:
-    """Read the 'key: value' block between two '---' lines at the top of a file."""
+    """Parse the 'key: value' front-matter header bounded by '---' lines."""
     parts = raw.split("---", 2)
     if len(parts) != 3 or parts[0].strip():
         raise Invalid("A document must start with a --- header block.")
-    meta = {}
+    meta: dict[str, str] = {}
     for line in parts[1].strip().splitlines():
         key, _, value = line.partition(":")
         meta[key.strip()] = value.strip()
@@ -36,7 +36,7 @@ def ingest_document(
     body: str,
     now: float,
 ) -> str:
-    """Return 'created', 'updated' or 'unchanged'."""
+    """Ingest or update a document and its chunks; return created, updated, or unchanged."""
     if not SAFE_ID.match(doc_id) or not title.strip() or not SAFE_ID.match(department):
         raise Invalid("Check the document id, title and department.")
     pieces = chunk_document(body)
@@ -52,12 +52,13 @@ def ingest_document(
         ).fetchone()
     if old and old["content_hash"] == digest:
         return "unchanged"
-    # Slow work (calling the embedding service) happens outside the transaction.
+    # Embed outside any write transaction so slow API calls never block SQLite writers.
     vectors = embedder.embed([f"{title}. {s}. {t}" for s, t in pieces], "document")
     with db.session(write=True) as conn:
+        # ON DELETE CASCADE removes old chunks before inserting the updated version.
         conn.execute(
             "DELETE FROM documents WHERE tenant_id = ? AND id = ?", (tenant_id, doc_id)
-        )  # old chunks go with it (ON DELETE CASCADE)
+        )
         conn.execute(
             "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
