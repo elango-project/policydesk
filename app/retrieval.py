@@ -1,4 +1,4 @@
-"""Hybrid search: keyword ranking (BM25) plus vector ranking, joined by RRF."""
+"""Hybrid search: BM25 keyword ranking + vector cosine similarity via Reciprocal Rank Fusion."""
 
 import math
 from collections import Counter
@@ -7,17 +7,17 @@ from app.domain import Chunk, Hit
 from app.embeddings import cosine
 from app.text import tokens
 
-K1, B = 1.5, 0.75  # usual BM25 settings
+K1, B = (1.5, 0.75)
 RRF_K = 60
 
 
 def bm25_scores(query: list[str], documents: list[list[str]]) -> list[float]:
-    """Rare words count more; very long documents are scaled down."""
+    """Score each tokenized document against query tokens using BM25."""
     if not documents:
         return []
-    average = sum(len(d) for d in documents) / len(documents)
-    found_in = Counter(word for d in documents for word in set(d))
-    scores = []
+    average = sum(len(doc) for doc in documents) / len(documents)
+    found_in = Counter(word for doc in documents for word in set(doc))
+    scores: list[float] = []
     for document in documents:
         counts = Counter(document)
         score = 0.0
@@ -34,7 +34,7 @@ def bm25_scores(query: list[str], documents: list[list[str]]) -> list[float]:
 
 
 def reciprocal_rank_fusion(rankings: list[list[int]], k: int = RRF_K) -> dict[int, float]:
-    """Join ranked lists using positions only, so score scales do not matter."""
+    """Combine multiple ranked item-index lists by position only (1 / (k + rank))."""
     fused: dict[int, float] = {}
     for ranking in rankings:
         for position, item in enumerate(ranking, start=1):
@@ -49,7 +49,7 @@ def search(
     min_similarity: float,
     limit: int = 3,
 ) -> list[Hit]:
-    """Return the best relevant chunks, or an empty list ('we do not know')."""
+    """Return up to limit relevant chunks, or [] when no chunk passes the relevance gate."""
     query = tokens(question)
     if not query or not chunks:
         return []
@@ -64,10 +64,12 @@ def search(
         ]
     )
     needed = min(2, len(set(query)))
-    hits = []
+    hits: list[Hit] = []
     for index in sorted(fused, key=lambda i: (-fused[i], i)):
         overlap = len(set(query) & set(documents[index]))
-        # Relevance gate: enough shared words, or clearly similar meaning.
+        # Relevance gate: keep a chunk only if it shares enough query keywords
+        # (at least 2, or 1 for single-word queries) or clears the vector similarity
+        # threshold; unrelated questions fall through and return [] ('not found').
         if overlap >= needed or similar[index] >= min_similarity:
             hits.append(Hit(chunks[index], fused[index], overlap, similar[index]))
         if len(hits) == limit:

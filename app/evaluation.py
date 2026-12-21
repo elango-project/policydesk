@@ -1,8 +1,8 @@
-"""Small metric functions used by tests, model training and release gates."""
+"""Small evaluation metrics for retrieval, ticket classification, and latency."""
 
 
 def recall_at_k(expected: list[str], results: list[list[str]], k: int) -> float:
-    """Share of questions whose correct document appears in the top k."""
+    """Share of questions whose expected document ID appears within the top k results."""
     if not expected:
         return 0.0
     hits = sum(want in got[:k] for want, got in zip(expected, results, strict=True))
@@ -10,7 +10,7 @@ def recall_at_k(expected: list[str], results: list[list[str]], k: int) -> float:
 
 
 def mean_reciprocal_rank(expected: list[str], results: list[list[str]]) -> float:
-    """1 if the right document is first, 1/2 if second, and so on."""
+    """Average of 1 / rank of the expected document ID (0 if absent)."""
     if not expected:
         return 0.0
     total = 0.0
@@ -21,6 +21,7 @@ def mean_reciprocal_rank(expected: list[str], results: list[list[str]]) -> float
 
 
 def precision_recall_f1(truth: list[str], guess: list[str], label: str) -> tuple[float, ...]:
+    """Return (precision, recall, f1) for a single target class label."""
     pairs = list(zip(truth, guess, strict=True))
     true_positive = sum(t == label and g == label for t, g in pairs)
     predicted = sum(g == label for _, g in pairs)
@@ -32,7 +33,7 @@ def precision_recall_f1(truth: list[str], guess: list[str], label: str) -> tuple
 
 
 def percentile(values: list[float], percent: float) -> float:
-    """Nearest-rank percentile: p95 is the value 95% of requests stay under."""
+    """Nearest-rank percentile across numeric values."""
     if not values:
         return 0.0
     ordered = sorted(values)
