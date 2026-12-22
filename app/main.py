@@ -1,4 +1,4 @@
-"""Build the web application: routes, security checks, errors and static files."""
+"""Starlette application factory, security gateway middleware, and route discovery."""
 
 import importlib
 import pkgutil
@@ -36,12 +36,13 @@ log = setup_logging()
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
+    """Return a consistent JSON error payload carrying the active request_id."""
     body = {"error": {"code": code, "message": message, "request_id": request_id_var.get()}}
     return JSONResponse(body, status_code=status)
 
 
 class Gateway(BaseHTTPMiddleware):
-    """Runs around every request: id, size and CSRF checks, headers, metrics, log."""
+    """Middleware enforcing request IDs, size/CSRF checks, metrics, logging, and headers."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         app_services: Services = request.app.state.services
@@ -50,11 +51,12 @@ class Gateway(BaseHTTPMiddleware):
         started = time.perf_counter()
         try:
             response = self.refuse(request, app_services) or await call_next(request)
-        except Exception as error:  # never send internal details to the browser
+        except Exception as error:
+            # Never leak internal tracebacks or database paths to callers.
             log.error("unhandled", extra={"fields": {"error_type": type(error).__name__}})
             response = error_response(500, "server_error", "Something went wrong.")
         seconds = time.perf_counter() - started
-        # Unknown paths share one label, so metrics cannot grow without limit.
+        # Group unknown paths under 'other' to prevent unbounded metric cardinality.
         path = request.url.path
         route = path if path in request.app.state.paths else "other"
         app_services.metrics.inc(
@@ -83,12 +85,12 @@ class Gateway(BaseHTTPMiddleware):
 
     @staticmethod
     def refuse(request: Request, app_services: Services) -> Response | None:
+        """Block oversized bodies and cookie-based unsafe requests missing X-Requested-With."""
         if request.method in SAFE_METHODS:
             return None
         length = request.headers.get("content-length", "0")
         if not length.isdigit() or int(length) > app_services.settings.max_body_bytes:
             return error_response(413, "too_large", "The request is too large.")
-        # CSRF: another website cannot add a custom header without our permission.
         uses_cookie = not request.headers.get("authorization")
         if uses_cookie and request.headers.get("x-requested-with") != "policydesk":
             return error_response(403, "csrf_check", "Missing X-Requested-With header.")
@@ -96,6 +98,7 @@ class Gateway(BaseHTTPMiddleware):
 
 
 async def handle_app_error(request: Request, error: Exception) -> JSONResponse:
+    """Convert domain AppErrors into safe JSON responses (with Retry-After when throttled)."""
     assert isinstance(error, AppError)
     response = error_response(error.status, error.code, error.message)
     if isinstance(error, RateLimited):
@@ -104,6 +107,7 @@ async def handle_app_error(request: Request, error: Exception) -> JSONResponse:
 
 
 def discover_routes() -> list[BaseRoute]:
+    """Import every module in app.api in sorted order and collect its routes list."""
     found: list[BaseRoute] = []
     for module in sorted(pkgutil.iter_modules(app.api.__path__), key=lambda m: m.name):
         loaded = importlib.import_module(f"app.api.{module.name}")
@@ -112,6 +116,7 @@ def discover_routes() -> list[BaseRoute]:
 
 
 def create_app(services: Services | None = None) -> Starlette:
+    """Build and configure the Starlette application with routes, middleware, and web/dist."""
     if services is None:
         load_dotenv()
         settings = load_settings()
