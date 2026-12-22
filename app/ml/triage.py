@@ -1,7 +1,4 @@
-"""Ticket triage: predict which team should handle a ticket.
-
-A small classic ML model: cheaper, faster and easier to test than an LLM.
-"""
+"""Ticket triage classifier: TF-IDF character n-grams + logistic regression."""
 
 import csv
 import hashlib
@@ -23,13 +20,14 @@ REVIEW_BELOW = 0.40
 
 
 def load_rows(path: Path) -> tuple[list[str], list[str]]:
+    """Load ticket texts and category labels from a CSV file."""
     with path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     return [r["text"] for r in rows], [r["category"] for r in rows]
 
 
 def build_pipeline() -> Pipeline:
-    # Letter groups (3 to 5) cope with new wording better than whole words here.
+    """Build character n-gram TF-IDF + LogisticRegression classifier."""
     return make_pipeline(
         TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True),
         LogisticRegression(C=5, max_iter=2000),
@@ -60,9 +58,8 @@ def _score(truth: list[str], guesses: list[str]) -> dict:
 
 
 def train(data: Path, holdout: Path, out: Path, seed: int = 42) -> dict:
-    """Train on generated rows. Judge on hand-written rows the model never saw."""
+    """Train on data, gate promotion on holdout macro F1 and baseline, and write model card."""
     texts, labels = load_rows(data)
-    # A random split of similar sentences looks great and proves little.
     train_x, test_x, train_y, test_y = train_test_split(
         texts, labels, test_size=0.25, random_state=seed, stratify=labels
     )
@@ -95,25 +92,28 @@ def train(data: Path, holdout: Path, out: Path, seed: int = 42) -> dict:
 
 
 class Triage:
+    """Verified wrapper around a saved triage model that routes low confidence to review."""
+
     def __init__(self, folder: Path):
         card = json.loads((folder / "model_card.json").read_text(encoding="utf-8"))
         file = folder / "triage.joblib"
-        # joblib files can run code when loaded: load only your own, unchanged model.
+        # Verify SHA-256 before joblib.load because pickle deserialization can execute code.
         if hashlib.sha256(file.read_bytes()).hexdigest() != card["model_sha256"]:
             raise RuntimeError("The model file does not match its model card.")
         self.model = joblib.load(file)
 
     def predict(self, text: str) -> tuple[str, float]:
+        """Return (category_or_needs_review, confidence)."""
         scores = self.model.predict_proba([text])[0]
         best = int(scores.argmax())
         confidence = float(scores[best])
         if confidence < REVIEW_BELOW:
-            return "needs_review", confidence  # a person decides
+            return "needs_review", confidence
         return str(self.model.classes_[best]), confidence
 
 
 @lru_cache(maxsize=4)
 def load_triage(folder: str = "var/model") -> Triage | None:
-    """None if no model has been trained: tickets then go to a person."""
+    """Load and cache the trained triage model, or return None if none is present."""
     path = Path(folder)
     return Triage(path) if (path / "model_card.json").exists() else None
