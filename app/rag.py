@@ -1,4 +1,4 @@
-"""Answer a question from the documents this user may read, with citations."""
+"""Answer policy questions from authorized documents with caching, budget, and guardrails."""
 
 import secrets
 import time
@@ -22,6 +22,7 @@ BLOCKED = "I can only answer questions about your organisation's documents."
 
 
 def system_prompt(canary: str) -> str:
+    """Build the system instruction with strict grounding rules and a canary marker."""
     return (
         "You answer staff questions about company policy.\n"
         "Rules:\n"
@@ -36,6 +37,7 @@ def system_prompt(canary: str) -> str:
 
 
 def build_user_message(question: str, hits: list[Hit]) -> str:
+    """Wrap escaped source passages and the escaped question in XML-like data tags."""
     sources = "\n".join(
         f'<source id="{n}" title="{escape_data(h.chunk.doc_title)}">'
         f"{escape_data(h.chunk.text)}</source>"
@@ -54,7 +56,7 @@ def _citations(hits: list[Hit], numbers: list[int]) -> tuple[Citation, ...]:
 
 
 def _spent(answer: Answer, reply: Completion) -> Answer:
-    """Record what the model call cost, even if its answer was rejected."""
+    """Attach token usage and model name to an answer, even when output is rejected."""
     return replace(
         answer,
         model=reply.model,
@@ -64,6 +66,8 @@ def _spent(answer: Answer, reply: Completion) -> Answer:
 
 
 class RagService:
+    """Orchestrates retrieval, caching, budget enforcement, model calls, and logging."""
+
     def __init__(
         self,
         db: Database,
@@ -73,25 +77,30 @@ class RagService:
         settings: Settings,
         clock: Callable[[], float] = time.time,
     ):
-        self.db, self.embedder, self.model = db, embedder, model
-        self.cache, self.settings, self.clock = cache, settings, clock
+        self.db = db
+        self.embedder = embedder
+        self.model = model
+        self.cache = cache
+        self.settings = settings
+        self.clock = clock
         self.canary = "canary-" + secrets.token_hex(8)
 
     def find(self, user: User, question: str) -> list[Hit]:
-        """Search only what this user may read."""
+        """Search only document chunks that user is permitted to read."""
         with self.db.session() as conn:
             chunks = repo.readable_chunks(conn, user, self.embedder.name)
-        # A safety net: never pass a poisoned passage to the model.
+        # Drop any poisoned chunk before ranking or sending it to the model.
         chunks = [c for c in chunks if not looks_like_injection(c.text)]
         if not chunks:
             return []
         try:
             vector = self.embedder.embed([question], "query")[0]
         except ProviderError:
-            vector = []  # keyword search still works
+            vector = []  # keyword BM25 search still works when embeddings fail
         return search(question, vector, chunks, self.embedder.min_similarity)
 
     def ask(self, user: User, question: str) -> Answer:
+        """Validate, mask PII, answer the question, and record tokens/cost/latency."""
         started = time.perf_counter()
         question = check_question(question, self.settings.max_question_chars)
         safe_question, _ = mask_pii(question)
@@ -104,11 +113,11 @@ class RagService:
             return Answer("blocked", BLOCKED)
         hits = self.find(user, question)
         if not hits:
-            return Answer("not_found", NOT_FOUND)  # no model call, no cost
+            return Answer("not_found", NOT_FOUND)
         with self.db.session() as conn:
             version = repo.corpus_version(conn, user.tenant_id)
             used = tokens_this_month(conn, user.tenant_id, self.clock())
-        # The key includes access rights, so answers never cross departments.
+        # Include tenant, admin flag, and readable departments so cache entries never leak.
         key = cache_key(
             user.tenant_id,
             user.role == "admin",
@@ -139,7 +148,7 @@ class RagService:
         return _spent(self._degraded(hits, "The AI answer failed a safety check."), reply)
 
     def _degraded(self, hits: list[Hit], reason: str) -> Answer:
-        """Still useful without the model: show the passages themselves."""
+        """Fallback when the model is unavailable, over budget, or unsafe."""
         numbers = list(range(1, len(hits) + 1))
         passages = "\n".join(
             f"[{n}] {h.chunk.text[:240]}" for n, h in zip(numbers, hits, strict=True)
