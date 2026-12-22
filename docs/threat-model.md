@@ -29,3 +29,8 @@ Assets: documents, accounts, questions, tickets, API keys, budget, audit log.
 
 ## Agent risks (OWASP Agentic Top 10)
 Most relevant: goal hijack, tool misuse, privilege abuse, memory poisoning, human trust exploitation. The agent keeps no memory between requests, acts with the signed-in user's rights and shows the exact ticket text before approval.
+
+## Design review risks
+| Scenario | Control here | Remaining risk |
+| --- | --- | --- |
+| Model costs 10x more (traffic spike or prompt bloat) | Per-user rate limit, TTL cache, monthly tenant token budget, `max_question_chars`, and short-context prompt cap | A sudden multi-user burst before cache warms can spend remaining monthly budget early; alert on token burn rate |

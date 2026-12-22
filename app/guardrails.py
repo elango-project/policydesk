@@ -1,7 +1,8 @@
-"""Checks on what goes into the model and what comes out.
+"""Input and output guardrails for policy Q&A and agent prompts.
 
-Pattern matching cannot stop every attack. The real protection is that the model
-can only see what this user may read, and can change nothing without approval.
+Pattern matching cannot stop rephrased injections, rewritten canary leaks, or
+hallucinations that still cite a real source; real isolation comes from access
+filtering before retrieval and human approval before state changes.
 """
 
 import re
@@ -20,10 +21,12 @@ _INJECTION = re.compile("|".join(INJECTION_PATTERNS), re.IGNORECASE)
 
 
 def looks_like_injection(text: str) -> bool:
+    """Return True if text matches known prompt-injection patterns."""
     return bool(_INJECTION.search(text))
 
 
 def check_question(question: str, max_chars: int) -> str:
+    """Normalize whitespace and enforce minimum/maximum question length."""
     cleaned = " ".join(question.split())
     if len(cleaned) < 3:
         raise Invalid("Please type a question.")
@@ -33,22 +36,23 @@ def check_question(question: str, max_chars: int) -> str:
 
 
 def escape_data(text: str) -> str:
-    """Stop text from closing our <source> or <question> tags."""
+    """Replace angle brackets so untrusted text cannot close prompt delimiter tags."""
     return text.replace("<", "(").replace(">", ")")
 
 
 def check_answer(text: str, source_count: int, canary: str) -> tuple[str, list[int]]:
-    """Return (status, cited source numbers).
+    """Validate model output and return (status, cited source numbers).
 
-    status: 'ok', 'not_found' or 'rejected'. Rejected answers are never shown.
+    status is 'ok', 'not_found', or 'rejected'. Rejects canary leaks, links,
+    Markdown images, HTML tags, and missing or out-of-range citations.
     """
     if text.strip().rstrip(".") == "NOT_FOUND":
         return "not_found", []
-    if canary in text:  # the hidden instructions leaked
+    if canary in text:
         return "rejected", []
     if re.search(r"https?://|!\[|<[a-z/]", text, re.IGNORECASE):
-        return "rejected", []  # links, images and HTML can carry data out
+        return "rejected", []
     cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)})
     if not cited or cited[0] < 1 or cited[-1] > source_count:
-        return "rejected", []  # no source, or a source that does not exist
+        return "rejected", []
     return "ok", cited
