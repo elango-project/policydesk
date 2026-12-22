@@ -1,8 +1,4 @@
-"""A small agent: the model proposes, the code decides.
-
-Limits: allowed tools only, checked arguments, a step limit, a token limit, and
-a person's approval before anything is changed.
-"""
+"""Bounded helpdesk agent loop with strict tool allowlist and human-in-the-loop approval."""
 
 import json
 import secrets
@@ -13,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app import repo
 from app.cost import cost_usd, tokens_this_month
-from app.domain import NotFound, ProviderError, User
+from app.domain import Completion, NotFound, ProviderError, User
 from app.guardrails import check_question, escape_data, looks_like_injection
 from app.privacy import mask_pii
 from app.rag import RagService
@@ -24,6 +20,8 @@ APPROVAL_SECONDS = 300
 
 
 class Args(BaseModel):
+    """Base schema for tool arguments: unknown extra fields are rejected."""
+
     model_config = ConfigDict(extra="forbid")
 
 
@@ -64,6 +62,7 @@ class AgentResult:
 
 
 def agent_prompt() -> str:
+    """Build the agent system prompt advertising only the allowlisted tools and schemas."""
     tools = "\n".join(
         f"- {name}: {tool.description} args schema: "
         f"{json.dumps(tool.args.model_json_schema().get('properties', {}))}"
@@ -79,6 +78,7 @@ def agent_prompt() -> str:
 
 
 def parse_decision(text: str) -> dict | None:
+    """Parse a JSON object decision from model output, stripping optional code fences."""
     cleaned = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
     try:
         data = json.loads(cleaned.strip())
@@ -88,6 +88,8 @@ def parse_decision(text: str) -> dict | None:
 
 
 class AgentService:
+    """Execute bounded read-only tool steps and require per-user approval for writes."""
+
     def __init__(
         self,
         rag: RagService,
@@ -96,11 +98,17 @@ class AgentService:
         max_steps: int = 4,
         max_tokens: int = 6000,
     ):
-        self.rag, self.tickets, self.clock = rag, tickets, clock
-        self.db, self.model, self.settings = rag.db, rag.model, rag.settings
-        self.max_steps, self.max_tokens = max_steps, max_tokens
+        self.rag = rag
+        self.tickets = tickets
+        self.clock = clock
+        self.db = rag.db
+        self.model = rag.model
+        self.settings = rag.settings
+        self.max_steps = max_steps
+        self.max_tokens = max_tokens
 
     def run(self, user: User, request: str) -> AgentResult:
+        """Run the bounded agent loop until answer, write approval, or stop limit."""
         request = mask_pii(check_question(request, self.settings.max_question_chars))[0]
         if looks_like_injection(request):
             return AgentResult("blocked", "I cannot help with that request.")
@@ -144,7 +152,7 @@ class AgentService:
         return AgentResult("stopped", "The step limit was reached.", steps)
 
     def confirm(self, user: User, token: str) -> dict[str, object]:
-        """Run an approved action once. The token works for one user, one time."""
+        """Claim a one-time, unexpired approval token and create the ticket atomically."""
         with self.db.session(write=True) as conn:
             claimed = conn.execute(
                 "UPDATE pending_actions SET used = 1 WHERE token = ? AND user_id = ? "
@@ -157,7 +165,7 @@ class AgentService:
                 "SELECT args_json FROM pending_actions WHERE token = ?", (token,)
             ).fetchone()
             args = TicketArgs.model_validate_json(row["args_json"])
-            # Same transaction: if the ticket fails, the approval is not used up.
+            # Execute the write in the same transaction so failures roll back token claim too.
             return self.tickets.create_in(conn, user, args.title, args.body, token)
 
     def _read(self, user: User, name: str, args: Args) -> str:
@@ -192,8 +200,8 @@ class AgentService:
             {"token": token, "tool": name, "args": args.model_dump()},
         )
 
-    def _record(self, user: User, request: str, reply) -> None:
-        """Count agent tokens in the same ledger as answers."""
+    def _record(self, user: User, request: str, reply: Completion) -> None:
+        """Record agent token usage and cost in interactions."""
         with self.db.session(write=True) as conn:
             conn.execute(
                 "INSERT INTO interactions VALUES (?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?, 0, ?)",
