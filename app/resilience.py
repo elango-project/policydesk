@@ -1,4 +1,4 @@
-"""Retry with backoff, and a circuit breaker that stops calling a broken service."""
+"""Retry with exponential jitter and a thread-safe circuit breaker."""
 
 import random
 import threading
@@ -14,20 +14,20 @@ def retry[T](
     base_delay: float = 0.5,
     sleep: Callable[[float], None] = time.sleep,
 ) -> T:
-    """Try again only for temporary failures, waiting longer each time."""
+    """Retry work on temporary ProviderErrors using exponential backoff with jitter."""
     for attempt in range(1, attempts + 1):
         try:
             return work()
         except ProviderError as error:
             if not error.retryable or attempt == attempts:
                 raise
-            # Random jitter stops many clients retrying at the same instant.
+            # Add random jitter so concurrent callers do not retry at the exact same instant.
             sleep(base_delay * 2 ** (attempt - 1) * random.uniform(0.5, 1.5))
     raise ValueError("attempts must be at least 1")
 
 
 class CircuitBreaker:
-    """closed: calls pass. open: fail at once. half-open: let one trial through."""
+    """Fail fast after repeated ProviderErrors; allow one trial call after reset_seconds."""
 
     def __init__(
         self,
@@ -45,6 +45,7 @@ class CircuitBreaker:
 
     @property
     def state(self) -> str:
+        """Current state: 'closed', 'open', or 'half-open'."""
         if self.opened_at is None:
             return "closed"
         if self.clock() - self.opened_at >= self.reset_seconds:
@@ -52,6 +53,7 @@ class CircuitBreaker:
         return "open"
 
     def call[T](self, work: Callable[[], T]) -> T:
+        """Execute work if circuit permits, updating state based on the outcome."""
         with self._lock:
             state = self.state
             if state == "open" or (state == "half-open" and self.trial_running):
@@ -72,5 +74,7 @@ class CircuitBreaker:
                 self.trial_running = False
             raise
         with self._lock:
-            self.failures, self.opened_at, self.trial_running = 0, None, False
+            self.failures = 0
+            self.opened_at = None
+            self.trial_running = False
         return result
